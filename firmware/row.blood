@@ -1,0 +1,241 @@
+namespace watch
+
+// All output is in panel byte order. Coordinates are local to the watch,
+// so LVGL can ask for any clipped span without an intermediate framebuffer.
+priv fn put(mut out: [u16], left: u32, x: u32, color: u32) {
+    if x >= left && (x - left).to_u64() < out.len() {
+        out[(x - left).to_u64()] = (color % 256 * 256 + color / 256).to_u16()
+    }
+}
+
+priv fn tile(mut out: [u16], a: [u8], left: u32, y: u32, center: u32, n: u32) {
+    if y < 14 || y >= 80 { return }
+    let origin = center - 24
+    let begin = std.num.max(origin, left)
+    let end = std.num.min(origin + 48, left + out.len().to_u32())
+    if end <= begin { return }
+    let offset = 512 + n * 3168 + (y - 14) * 48 - origin
+    for x in begin.to_u64()..end.to_u64() {
+        let index = a[offset.to_u64() + x].to_u64() * 2
+        if index > 0 {
+            out[x - left.to_u64()] = a[index].to_u16() + a[index + 1].to_u16() * 256
+        }
+    }
+}
+
+// Independent integer trajectories. The thread recoils after release while
+// the bulb accelerates, elongates and disappears above the calendar.
+priv fn drop(mut out: [u16], left: u32, y: u32, x: u32, root: u32, id: u32, ms: u32) {
+    if root == 0 || y + 2 < root || y >= 150 { return }
+    let cycle = 3200 + (id * 853 + 400) % 2100
+    let t = (ms % cycle + (id * 1531 + 2448) % cycle) % cycle
+    let phase = std.num.min(t, cycle - 540) * 256 / (cycle - 540)
+    let fall = t - std.num.min(t, cycle - 540)
+    let reach = 18 + (id * 17 + 20) % 24
+    let length = 3 + reach * (phase * 96 + phase * phase * 160 / 256) / 65536
+    let tip = root + length - (length - 3) * std.num.min(fall, 310) / 310
+    let ball = root + length + fall * (28000 + 385 * fall) / 1000000
+    let dy = std.num.max(y, ball) - std.num.min(y, ball)
+    // Work in eighths of a pixel. Two integer square-root iterations
+    // round the ellipse while preserving a fractional edge for shading.
+    let radius = (18 + (id * 13 + 11) % 15 + phase / 32) * std.num.min(150 - std.num.min(ball, 150), 20) / 20
+    let height = radius / 8 + phase / 128 + std.num.min(fall, 220) / 90
+    if y > tip && (dy > height || radius == 0) { return }
+    let width: u32 = 0
+    if y <= tip {
+        let neck = std.num.min(10, y + 2 - root)
+        width = 8 + 8 - phase / 32 + (10 - neck) * (10 - neck) / 5
+    }
+    if dy <= height && radius > 0 {
+        let h = 2 * height + 1
+        let square = radius * radius * (h * h - 4 * dy * dy) / (h * h)
+        let estimate = (radius + square / radius + 1) / 2
+        width = std.num.max(width, (estimate + square / estimate) / 2)
+    }
+    if width == 0 { return }
+    let half = (width + 4) / 8
+    for p in 0..(half * 2 + 1).to_u64() {
+        let k = p.to_u32()
+        let distance = (std.num.max(k, half) - std.num.min(k, half)) * 8
+        let edge = width + 4 - distance
+        let color: u32 = if edge < 8 { (edge * 2 + 1) * 2048 }
+            else if k < half && edge < 18 && y < ball && dy < height && width > 18 { 0xfb6c }
+            else if k < half { 0xf965 } else if k == half { 0xf8a4 }
+            else if edge < 15 { 0x9803 } else { 0xd003 }
+        put(mut out, left, x + k - half, color)
+    }
+}
+
+priv fn numeral(mut out: [u16], a: [u8], left: u32, y: u32, slot: u32, center: u32, n: u32, ms: u32) {
+    tile(mut out, a, left, y, center, n)
+    if y < 54 { return }
+    let b = (35360 + n * 4).to_u64()
+    drop(mut out, left, y, center - 24 + a[b].to_u32(), a[b + 1].to_u32(), slot, ms)
+    drop(mut out, left, y, center - 24 + a[b + 2].to_u32(), a[b + 3].to_u32(), slot + 1, ms)
+}
+
+// Glyphs, weather and status icons all use the same 5-bit row format.
+priv fn symbol_row(mut out: [u16], left: u32, x: u32, bits: u8, size: u32, color: u32) {
+    let mask: u8 = 16
+    for i in 0..5 {
+        if bits & mask != 0 {
+            let px = x + i.to_u32() * size
+            put(mut out, left, px, color)
+            if size == 2 { put(mut out, left, px + 1, color) }
+        }
+        mask = mask / 2
+    }
+}
+
+priv fn numbers(mut text: [u8], value: u32, places: u64) {
+    let v = value
+    for j in 0..places {
+        text[places - j - 1] = 48 + (v % 10).to_u8()
+        v = v / 10
+    }
+}
+
+priv fn count_digits(value: u32) -> u64 {
+    let v = value
+    let n: u64 = 1
+    while v >= 10 {
+        n = n + 1
+        v = v / 10
+    }
+    n
+}
+
+priv fn date_text(mut text: [u8], a: [u8], date: u32) -> u64 {
+    let year = date / 10000
+    let m = date / 100 % 100
+    let day = date % 100
+    if year < 1 || year > 9999 || m < 1 || m > 12 || day < 1 || day > 31 { return 0 }
+    let prev = if m < 3 { year - 1 } else { year }
+    let offset = a[36433 + m.to_u64()].to_u32()
+    let w = (prev + prev / 4 - prev / 100 + prev / 400 + offset + day) % 7
+    for i in 0..3 {
+        text[i] = a[36377 + 3 * w.to_u64() + i]
+        text[7 + i] = a[36398 + 3 * (m.to_u64() - 1) + i]
+    }
+    numbers(mut text[4..6], day, 2)
+    numbers(mut text[11..15], year, 4)
+    15
+}
+
+priv fn event_text(mut text: [u8], title: [u8], minutes: u32) -> u64 {
+    let digits = count_digits(minutes)
+    let room = if minutes == 0 { 15 } else { 14 - digits }
+    let n = std.num.min(room, title.len())
+    if n == 0 {
+        text[0] = 69
+        text[1] = 86
+        text[2] = 69
+        text[3] = 78
+        text[4] = 84
+        n = 5
+    } else {
+        for i in 0..n {
+            let c = title[i]
+            text[i] = if c >= 97 && c <= 122 { c - 32 } else if c >= 32 && c < 127 { c } else { 63 }
+        }
+        if title.len() > room { text[n - 1] = 46 }
+    }
+    if minutes == 0 {
+        text[n + 1] = 78
+        text[n + 2] = 79
+        text[n + 3] = 87
+        return n + 4
+    }
+    text[n + 1] = 73
+    text[n + 2] = 78
+    numbers(mut text[n + 4..n + 4 + digits], minutes, digits)
+    text[n + 4 + digits] = 77
+    n + 5 + digits
+}
+
+priv fn footer(mut out: [u16], mut text: [u8], a: [u8], title: [u8], left: u32, y: u32, date: u32,
+               now: u32, start: u32, status: u32, temp: i32) {
+    for i in 0..19 { text[i] = 32 }
+    let n: u64 = 0
+    let row: u64 = 0
+    let color: u32 = 0xe69a
+    if y >= 160 && y < 174 {
+        row = ((y - 160) / 2).to_u64()
+        n = date_text(mut text, a, date)
+        if y >= 163 && y < 170 {
+            let j = (y - 163).to_u64()
+            if status & 512 != 0 { symbol_row(mut out, left, 6, a[36446 + j], 1, color) }
+            if status & 1024 != 0 { symbol_row(mut out, left, 229, a[36453 + j], 1, color) }
+        }
+    } else if y >= 197 && y < 211 {
+        row = ((y - 197) / 2).to_u64()
+        if start != 0 {
+            color = 0xfaac
+            n = event_text(mut text, title, minutes_until(now, start))
+        } else if status & 32768 != 0 {
+            let fahrenheit = status & 8192 != 0
+            let c = std.num.clamp(temp, -32768, 32767)
+            let v = if fahrenheit { c * 9 / 5 + 3200 } else { c }
+            let abs = if v < 0 { -v } else { v }
+            let degrees = ((abs + 50) / 100).to_u32()
+            let sign: u64 = if v <= -50 { 1 } else { 0 }
+            if sign == 1 { text[0] = 45 }
+            n = count_digits(degrees) + sign
+            numbers(mut text[sign..n], degrees, n - sign)
+            let code = status / 65536 % 256
+            let icon = if code == 0 && status & 16384 != 0 { 9 } else if code > 8 { 10 } else { code }
+            let x = 120 - n.to_u32() * 6
+            symbol_row(mut out, left, x - 24, a[36300 + icon.to_u64() * 7 + row], 2, 0xfaac)
+            let unit: u64 = if fahrenheit { 70 } else { 67 }
+            if y < 204 { symbol_row(mut out, left, 240 - x, a[36467 + (y - 197).to_u64()], 1, color) }
+            symbol_row(mut out, left, 249 - x, a[35404 + unit * 7 + row], 2, color)
+        }
+    }
+    for i in 0..n {
+        let bits = a[35404 + text[i].to_u64() * 7 + row]
+        symbol_row(mut out, left, 121 - n.to_u32() * 6 + i.to_u32() * 12, bits, 2, color)
+    }
+}
+
+@export("bloodtime_row")
+pub fn row(mut out: [u16], a: [u8], title: [u8], mut scratch: [u8], pos: u32, seconds: u32, date: u32,
+           now: u32, start: u32, status: u32, ms: u32, temp: i32) -> u32 {
+    let y = pos / 256
+    let left = pos % 256
+    if scratch.len() != 19 || a.len() != 36500 || y >= 240 || left >= 240 || out.len() > 240 - left.to_u64() || seconds >= 86400 {
+        return 0
+    }
+    let battery = std.num.min(status % 256, 100)
+    let width = battery * 240 / 100
+    for i in 0..out.len() {
+        let x = left + i.to_u32()
+        let value: u16 = 0
+        if y < 4 {
+            value = if x >= width { 0xc318 } else if battery <= 20 { 0x00fa } else { 0x84b8 }
+            if status & 256 != 0 && x < width && (x + 240 - ms % 1500 * 240 / 1500) % 240 < 14 { value = 0xcbfa }
+        }
+        out[i] = value
+    }
+    let hour = seconds / 3600
+    let twelve = status & 4096 != 0
+    if y >= 14 && y < 150 {
+        let h = if twelve { (hour + 11) % 12 + 1 } else { hour }
+        let m = seconds / 60 % 60
+        numeral(mut out, a, left, y, 0, 32, h / 10, ms)
+        numeral(mut out, a, left, y, 2, 79, h % 10, ms)
+        numeral(mut out, a, left, y, 4, 160, m / 10, ms)
+        numeral(mut out, a, left, y, 6, 207, m % 10, ms)
+        tile(mut out, a, left, y, 120, 10)
+        drop(mut out, left, y, 120, 66, 8, ms)
+    }
+    if twelve && y >= 9 && y < 16 {
+        let letter: u64 = if hour < 12 { 65 } else { 80 }
+        symbol_row(mut out, left, 99, a[35404 + letter * 7 + (y - 9).to_u64()], 1, 0xff1c)
+        symbol_row(mut out, left, 106, a[35404 + 77 * 7 + (y - 9).to_u64()], 1, 0xff1c)
+    }
+    if status & 2048 != 0 && y >= 10 && y < 17 {
+        symbol_row(mut out, left, 118, a[36460 + (y - 10).to_u64()], 1, 0xfacb)
+    }
+    if y >= 160 { footer(mut out, mut scratch, a, title, left, y, date, now, start, status, temp) }
+    1
+}

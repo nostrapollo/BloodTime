@@ -42,20 +42,42 @@ InfiniSim checkout.
 - [Layout](face/render.blood) handles 12/24-hour time, the date, battery, charging, Bluetooth, alarm and notification indicators.
 - [Text](face/text.blood) draws the meeting title and countdown. [Weather](face/weather.blood) appears when there is no event and weather data is available.
 
-## What runs on ARM?
+## Run the Cortex-M4 renderer
 
-The full face runs natively on the **desktop**. Its 115,200-byte frame and
-144,960-byte floating-point distance field together exceed the watch's
-64 KiB of SRAM. A hardware renderer would need to work in smaller strips
-and support operations beyond the current ARM compiler pass.
+The [PineTime renderer](firmware/row.blood) draws the same watch face one
+scanline at a time. The desktop version would need 260,160 bytes for its
+frame and distance field alone. The watch version writes into LVGL's
+existing display buffer and uses a caller-provided 19-byte text scratch
+area plus stack space. It allocates no heap memory.
 
-The shared meeting countdown also compiles to native Thumb-2 instructions
-and runs on an emulated Cortex-M4. The ARM object has no unresolved
-symbols and needs no Blood or WebAssembly runtime.
+<img src="docs/arm.gif" width="240" height="240" alt="BloodTime scanlines from the Cortex-M4 emulator showing falling drops and a meeting countdown">
+
+**This preview comes from the ARM renderer in emulation.** The display
+adapter requests a new animation frame every 125 ms. Physical display
+speed, battery use and stability still need on-watch testing.
+
+After the [Debian setup](#run-all-tests), run the following commands.
+
+```sh
+make pinetime
+make test-pinetime
+```
+
+- [Blood on the build host](face/atlas.blood) generates a 36,500-byte flash
+  atlas from the same digit strokes, contact points, font and weather icons
+  as the desktop face. It contains no animation frames.
+- [Blood on the watch](firmware/row.blood) computes time, calendar, meeting
+  and weather layout, charging animation, droplet growth, detachment, free
+  fall and shading with integer arithmetic.
+- [The LVGL 7 adapter](pinetime/lvgl_face.h) feeds clipped spans directly to
+  [the row function](include/row.h). It refreshes only the changing regions
+  between full draws. [Integration notes](pinetime/README.md) describe the
+  two objects, the display contract and the test harness.
 
 > [!WARNING]
-> The test ELF has no reset handler, vector table or bootloader header.
-> Do not flash it to a watch.
+> This repository builds linkable objects and test ELFs. Only install a
+> compatible InfiniTime MCUBoot application DFU through your companion app.
+> Never flash an object file or test ELF.
 
 ## A minute on the wrist
 
@@ -108,6 +130,7 @@ line from the repository root. Look for these results in the test output.
 
 ```text
 PASS: native Blood watch face, animation and buffer boundaries
+PASS: Cortex-M4 scanlines match 6 native frames, clipped spans and guard checks
 PASS: meeting_minutes (2060 cases)
 PASS: 6 invalid export requests rejected without emitting an object
 ```
@@ -116,7 +139,9 @@ PASS: 6 invalid export requests rejected without emitting an object
 | --- | --- |
 | `make` | The relocatable ARM object in `build/watch.o` |
 | `make inspect` | ARMv7E-M, Thumb-2, hard-float ABI attributes and the disassembly |
-| `make test` | Blood checks, C++ linkage, emulated execution and rejection tests |
+| `make pinetime` | ARM row renderer and flash atlas in `build/row.o` and `build/atlas.o` |
+| `make test-pinetime` | Compare the ARM row kernel with its native build |
+| `make test` | Blood checks, both renderers, C++ linkage, emulation and rejection tests |
 | `make clean` | Removes generated build files and keeps the toolchain |
 
 ## Compiling the countdown for ARM
@@ -149,7 +174,7 @@ C++ caller  +  watch.o  ←  LLVM ARM backend
 
 ## ARM export restrictions
 
-The pass accepts C exports with 32-bit integer parameters and a 32-bit integer
+The default scalar mode accepts C exports with 32-bit integer parameters and a 32-bit integer
 result. Inside the function it supports scalar integer operations up to 32 bits
 and control flow. Memory access, remaining calls (including overflow handlers),
 pointers, vectors and floating-point operations in the optimized IR fail the check.
@@ -163,10 +188,11 @@ emulated test. If the backend rejects it, inspect `build/watch.bc` with
 `llvm-dis build/watch.bc -o -` and add a small regression case to
 [tests/reject.py](tests/reject.py) before extending the pass.
 
-The next hardware milestone is to link the object into an isolated
-[InfiniTime](https://github.com/InfiniTimeOrg/InfiniTime) build and compare the
-flash and RAM map with stock firmware. The emulator does not model Nordic
-peripherals, power use or boot behavior.
+The separate [scanline mode](compiler/scanline.h) accepts the specific
+`bloodtime_row` ABI from the pinned compiler. It inlines private helpers,
+preserves bounds checks and turns checked failure paths into a rejected
+span. It targets trusted BloodTime sources. It is not a sandbox for
+arbitrary LLVM bitcode.
 
 ## License
 

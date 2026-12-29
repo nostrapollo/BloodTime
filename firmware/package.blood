@@ -1,4 +1,4 @@
 Package {
     name: "watch",
-    ffi: Ffi { symbols: ["meeting_minutes"] },
+    ffi: Ffi { symbols: ["meeting_minutes", "bloodtime_row"] },
 }

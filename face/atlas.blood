@@ -1,0 +1,61 @@
+// Generate static strokes once on the build host using the desktop renderer.
+// 256 RGB565 shades, 11 tiles (48 x 66), two contact points per tile,
+// 128 font glyphs, weather symbols and English calendar abbreviations.
+@export("bloodtime_atlas")
+pub fn atlas(mut out: [u8]) -> u32 {
+    if out.len() != 36500 { return 0 }
+    for i in 0..256 {
+        let r = i % 32
+        let g = i / 32 * 5
+        let b = std.num.min(31, g / 2 + r / 7)
+        let color = r * 2048 + g * 32 + b
+        out[i * 2] = (color / 256).to_u8()
+        out[i * 2 + 1] = (color % 256).to_u8()
+    }
+    for n in 0..11 {
+        let field: Vec<f32> = Vec.filled(240 * 151, 24.0)
+        let rgb: Vec<u8> = Vec.filled(240 * 240 * 2, 0)
+        if n == 10 {
+            stroke(mut field, 120, [(0,-11), (0,-11)], 6.4)
+            stroke(mut field, 120, [(0,14), (0,14)], 6.4)
+        } else {
+            digit(mut field, 120, n.to_u32())
+        }
+        shade(mut rgb, field)
+        for i in 0..3168 {
+            let p = ((14 + i / 48) * 240 + 96 + i % 48) * 2
+            let v = rgb[p].to_u32() * 256 + rgb[p + 1].to_u32()
+            let g = std.num.min(7, (v / 32 % 64 + 2) / 5)
+            out[512 + n * 3168 + i] = (g * 32 + v / 2048).to_u8()
+        }
+        let left = contact(field, 107, 120, 111)
+        let right = contact(field, 121, 134, 129)
+        let base = 35360 + n * 4
+        if left.1 > 0 {
+            out[base] = (left.0 - 96).to_u8()
+            out[base + 1] = left.1.to_u8()
+        }
+        if right.1 > 0 && (left.1 == 0 || right.0 - left.0 > 11) {
+            out[base + 2] = (right.0 - 96).to_u8()
+            out[base + 3] = right.1.to_u8()
+        }
+    }
+    for i in 0..128 {
+        let bitmap = glyph(i.to_u8())
+        for j in 0..7 { out[35404 + i * 7 + j] = bitmap[j] }
+    }
+    for i in 0..11 {
+        let icon = condition(if i == 9 { 0 } else { i.to_u32() }, i == 9)
+        for j in 0..7 { out[36300 + i * 7 + j] = icon[j] }
+    }
+    let labels = "SUNMONTUEWEDTHUFRISATJANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"
+    for i in 0..labels.len() { out[36377 + i] = labels.byte(i) }
+    let offsets: [u8; 12] = [0,3,2,5,0,3,5,1,4,6,2,4]
+    for i in 0..12 { out[36434 + i] = offsets[i] }
+    let icons: [[u8; 7]; 4] = [[4,22,13,6,13,22,4], [4,14,17,17,17,31,4],
+        [0,14,31,31,31,14,0], [14,17,17,14,0,0,0]]
+    for i in 0..4 {
+        for j in 0..7 { out[36446 + i * 7 + j] = icons[i][j] }
+    }
+    1
+}
