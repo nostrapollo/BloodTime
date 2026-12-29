@@ -1,6 +1,6 @@
-# PineTime Blood
+# BloodTime
 
-[![Cortex-M4F tests](https://github.com/nostrapollo/pinetime-blood/actions/workflows/port.yml/badge.svg?branch=main)](https://github.com/nostrapollo/pinetime-blood/actions/workflows/port.yml)
+[![Cortex-M4F tests](https://github.com/nostrapollo/BloodTime/actions/workflows/port.yml/badge.svg?branch=main)](https://github.com/nostrapollo/BloodTime/actions/workflows/port.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Can a function written in [Blood](https://github.com/anomalyco/blood) run on a
@@ -48,8 +48,8 @@ runs this build in a Debian container.
 ```sh
 sudo apt-get update
 sudo apt-get install ca-certificates curl git make g++ binutils clang-16 lld-16 llvm-16-dev python3-venv
-git clone https://github.com/nostrapollo/pinetime-blood.git
-cd pinetime-blood
+git clone https://github.com/nostrapollo/BloodTime.git
+cd BloodTime
 
 ./compiler/get-blood
 python3 -m venv .venv

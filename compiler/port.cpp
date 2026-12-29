@@ -82,7 +82,7 @@ static bool lower(Function *src, StringRef name, Module &out) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        errs() << "usage: pinetime-blood INPUT.bc OUTPUT.o EXPORT...\n";
+        errs() << "usage: bloodtime INPUT.bc OUTPUT.o EXPORT...\n";
         return 2;
     }
     LLVMContext ctx;
@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
     options.FunctionSections = true;
     std::unique_ptr<TargetMachine> cpu(target->createTargetMachine(
         triple, "cortex-m4", "+thumb-mode,+vfp4d16sp,+strict-align", options, Reloc::Static));
-    Module out("pinetime", ctx);
+    Module out("BloodTime", ctx);
     out.setTargetTriple(triple);
     out.setDataLayout(cpu->createDataLayout());
     for (int i = 3; i < argc; ++i) {

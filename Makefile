@@ -17,7 +17,7 @@ build/toolchain: FORCE | build
 	@compiler/toolchain "$(LLVM_CONFIG)" > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-build/pinetime-blood: compiler/port.cpp Makefile build/toolchain | build
+build/bloodtime: compiler/port.cpp Makefile build/toolchain | build
 	$(CXX) $< $(LLVM) -o $@
 
 build/watch.bc: Makefile firmware $(wildcard firmware/*.blood) compiler/capture-lto build/toolchain | build
@@ -27,8 +27,8 @@ build/watch.bc: Makefile firmware $(wildcard firmware/*.blood) compiler/capture-
 	        --lto full --opt z -o "$(abspath build/watch.wasm)"
 	test -s $@
 
-build/watch.o: build/watch.bc build/pinetime-blood
-	build/pinetime-blood $< $@ $(EXPORTS)
+build/watch.o: build/watch.bc build/bloodtime
+	build/bloodtime $< $@ $(EXPORTS)
 	llvm-nm --undefined-only $@ > build/undefined.txt
 	test ! -s build/undefined.txt || { cat build/undefined.txt; exit 1; }
 
@@ -50,7 +50,7 @@ inspect: build/watch.o
 
 test: check build/test.elf inspect
 	python3 tests/emulate.py build/test.elf --random 2048
-	python3 tests/reject.py build/pinetime-blood
+	python3 tests/reject.py build/bloodtime
 
 clean:
 	rm -rf build
