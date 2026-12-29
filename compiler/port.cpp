@@ -14,6 +14,9 @@
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/Transforms/Utils/Cloning.h>
 
+#include "scanline.h"
+#include <llvm/Transforms/Scalar.h>
+#include <llvm/Transforms/InstCombine/InstCombine.h>
 using namespace llvm;
 
 static bool scalar(Type *type) {
@@ -82,7 +85,7 @@ static bool lower(Function *src, StringRef name, Module &out) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        errs() << "usage: bloodtime INPUT.bc OUTPUT.o EXPORT...\n";
+        errs() << "usage: bloodtime INPUT.bc OUTPUT.o (EXPORT... | --scanline)\n";
         return 2;
     }
     LLVMContext ctx;
@@ -117,13 +120,25 @@ int main(int argc, char **argv) {
     Module out("BloodTime", ctx);
     out.setTargetTriple(triple);
     out.setDataLayout(cpu->createDataLayout());
-    for (int i = 3; i < argc; ++i) {
-        if (out.getFunction(argv[i])) {
-            errs() << argv[i] << ": duplicate export\n";
+    if (argc == 4 && StringRef(argv[3]) == "--scanline") {
+        if (!scanline::lower(*input, out)) {
+            errs() << "expected a freestanding BloodTime row kernel\n";
             return 1;
         }
-        if (!lower(input->getFunction(argv[i]), argv[i], out))
-            return 1;
+        legacy::PassManager opt;
+        opt.add(createInstructionCombiningPass());
+        opt.add(createCFGSimplificationPass());
+        opt.add(createInstructionCombiningPass());
+        opt.run(out);
+    } else {
+        for (int i = 3; i < argc; ++i) {
+            if (out.getFunction(argv[i])) {
+                errs() << argv[i] << ": duplicate export\n";
+                return 1;
+            }
+            if (!lower(input->getFunction(argv[i]), argv[i], out))
+                return 1;
+        }
     }
     if (verifyModule(out, &errs()))
         return 1;

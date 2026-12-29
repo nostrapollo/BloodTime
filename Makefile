@@ -17,7 +17,7 @@ build/toolchain: FORCE | build
 	@compiler/toolchain "$(LLVM_CONFIG)" > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-build/bloodtime: compiler/port.cpp Makefile build/toolchain | build
+build/bloodtime: compiler/port.cpp compiler/scanline.h Makefile build/toolchain | build
 	$(CXX) $< $(LLVM) -o $@
 
 build/watch.bc: Makefile workspace.blood firmware $(wildcard firmware/*.blood) compiler/capture-lto build/toolchain | build
@@ -48,7 +48,7 @@ inspect: build/watch.o
 	grep -F 'Tag_ABI_VFP_args: VFP registers' build/attributes.txt
 	llvm-objdump -d $<
 
-test: check build/test.elf inspect test-face
+test: check build/test.elf inspect test-face test-pinetime
 	python3 tests/emulate.py build/test.elf --random 2048
 	python3 tests/reject.py build/bloodtime
 
@@ -79,3 +79,35 @@ test-face: build/face-test
 
 test-sim: build/simulator
 	SDL_VIDEODRIVER=dummy $< --once
+
+# PineTime scanline kernel and build-time digit atlas.
+build/row.o: build/watch.bc build/bloodtime
+	build/bloodtime $< $@ --scanline
+	llvm-nm --undefined-only $@ > build/row-undefined.txt
+	test ! -s build/row-undefined.txt || { cat build/row-undefined.txt; exit 1; }
+
+build/atlas: pinetime/atlas.c build/libface.a
+	$(CC) -std=c11 -Wall -Wextra -Ibuild $< build/libface.a $(FACE_LIBS) -o $@
+
+build/atlas.bin: build/atlas
+	$< > $@
+	test "$$(wc -c < $@)" -eq 36500
+
+build/atlas.o: pinetime/atlas.S build/atlas.bin
+	clang $(ARM) -c $< -o $@
+
+.PHONY: pinetime
+pinetime: build/row.o build/atlas.o
+
+build/scanline.elf: build/row.o build/atlas.o tests/link.ld
+	ld.lld -T tests/link.ld --entry=bloodtime_row --no-undefined $(filter %.o,$^) -o $@
+
+build/reference: tests/reference.c build/row-native.a include/row.h
+	$(CC) -std=c11 -Wall -Wextra -Ibuild -Iinclude $< build/row-native.a $(FACE_LIBS) -o $@
+
+.PHONY: test-pinetime
+test-pinetime: build/scanline.elf build/reference build/atlas.bin
+	python3 tests/scanline.py build/scanline.elf
+
+build/row-native.a: workspace.blood $(wildcard firmware/*.blood) Makefile | build
+	blood build watch --offline --emit staticlib --emit-header build/row-generated.h -o $@
