@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Print the inputs used by Make to invalidate stale objects.
+set -euo pipefail
+
+check() {
+    if ! command -v "$1" || ! "$1" --version | grep -E "$2"; then
+        echo "Expected $1 from $3 on PATH" >&2
+        exit 1
+    fi
+}
+
+check blood '^blood 0\.0\.26 ' 'Blood 0.0.26'
+check "${1:-llvm-config}" '^16\.' 'LLVM 16'
+for tool in clang clang++ wasm-ld ld.lld; do
+    check "$tool" '(version |LLD )16\.' 'LLVM 16'
+done

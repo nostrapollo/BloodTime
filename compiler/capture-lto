@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# BLOOD_WASM_LD hook. Blood removes its temporary link directory on return.
+set -euo pipefail
+wasm-ld --save-temps "$@"
+while (($#)); do
+    if [[ $1 == -o ]]; then
+        cp "$2".0.4.opt.bc "$PINETIME_BC"
+        exit 0
+    fi
+    shift
+done
+echo "Expected wasm-ld to receive an output path after -o" >&2
+exit 1

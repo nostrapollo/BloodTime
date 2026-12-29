@@ -1,0 +1,18 @@
+/// Minutes remaining, rounded up. Both arguments are Unix seconds.
+@export("meeting_minutes")
+pub fn meeting_minutes(now: u32, start: u32) -> u32 {
+    if start <= now { return 0 }
+    // Adding 59 before division could overflow at the top of the u32 range.
+    let seconds = start - now
+    let extra: u32 = if seconds % 60 == 0 { 0 } else { 1 }
+    seconds / 60 + extra
+}
+
+test "countdown rounds up and saturates at the start" {
+    assert meeting_minutes(59, 120) == 2
+    assert meeting_minutes(60, 120) == 1
+    assert meeting_minutes(119, 120) == 1
+    assert meeting_minutes(120, 120) == 0
+    assert meeting_minutes(121, 120) == 0
+    assert meeting_minutes(0, std.u32.MAX) == 71582789
+}
