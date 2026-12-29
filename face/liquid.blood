@@ -1,0 +1,82 @@
+priv fn sq(x: f32) -> f32 { x * x }
+
+priv fn smooth(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn blend(a: f32, b: f32, width: f32) -> f32 {
+    a.min(b) - 0.25 * width * sq((1.0 - (a - b).abs() / width).max(0.0))
+}
+
+// The bulb grows, stretches a narrow thread, then accelerates under gravity.
+// Its root retracts independently. Phase offsets keep the digits out of sync.
+priv fn drip(mut field: [f32], x: u64, y: u64, slot: u64, millis: u32) {
+    let lengths: [f32; 9] = [38.0, 17.0, 31.0, 22.0, 41.0, 27.0, 37.0, 20.0, 29.0]
+    let radii: [f32; 9] = [4.6, 2.9, 4.1, 3.0, 4.4, 3.8, 4.1, 2.8, 3.7]
+    let periods: [u32; 9] = [3600, 5400, 4300, 3900, 4800, 3200, 4200, 4900, 3800]
+    let offsets: [u32; 9] = [2448, 1188, 430, 3120, 2016, 1696, 3780, 1568, 2470]
+    let period = periods[slot]
+    let t = ((millis % period + offsets[slot]) % period).to_f32() * 0.001
+    let release = period.to_f32() * 0.001 - 0.54
+    let a = (t / release).min(1.0)
+    let stretch = smooth((a - 0.75) * 4.0)
+    let length = 3.0 + lengths[slot] * (0.38 * a + 0.44 * a * a + 0.18 * stretch)
+    let flight = (t - release).max(0.0)
+    let bulb = length + flight * (28.0 + 385.0 * flight)
+    let end = length - smooth(flight / 0.31) * (length - 3.0)
+    let sway = 0.78 * (t * 1.52 + slot.to_f32() * 2.31).sin()
+    let stem = radii[slot] * (0.36 + 0.11 * (a * 3.14).sin() - 0.24 * stretch)
+    let scale = 1.0 + 0.28 * stretch + 0.52 * ((flight / 0.29).min(1.0) * 3.14).sin()
+    let radius = radii[slot] * (0.37 + 0.63 * smooth(a * 1.32)) *
+        (1.0 - smooth((y.to_f32() + bulb - 125.0) / 23.0))
+    let stop = (y.to_f32() + bulb + 10.0).min(149.0).to_u64()
+    for row in (y - 8)..stop {
+        let dy = row.to_f32() - y.to_f32()
+        let frac = (dy / end).clamp(0.0, 1.0)
+        let center = sway * frac + 0.36 * (frac * 5.0 + slot.to_f32()).sin() * frac
+        let neck = stem + 2.5 / (1.0 + 0.27 * dy.max(0.0))
+        for col in (x - 11)..=(x + 11) {
+            let dx = col.to_f32() - x.to_f32()
+            let index = row * 240 + col
+            let thread = (sq(dx - center) + sq(dy - dy.clamp(-1.0, end))).sqrt() - neck
+            let shape = blend(field[index], thread, 5.0)
+            if radius > 0.05 {
+                let ball = (sq(dx - sway) + sq((dy - bulb) / scale)).sqrt() - radius
+                shape = blend(shape, ball, 3.7)
+            }
+            field[index] = shape
+        }
+    }
+}
+
+// Surface normals come from the same field as the silhouette. The narrow
+// highlight therefore follows droplets through separation and free fall.
+priv fn shade(mut pixels: [u8], field: [f32]) {
+    for y in 10..150 {
+        let row = y * 240
+        for x in 1..239 {
+            let i = row + x
+            let d = field[i]
+            if d > 5.0 { continue }
+            let alpha = (0.55 - d).clamp(0.0, 1.0)
+            let dx = (field[i + 1] - field[i - 1]) * 0.5
+            let dy = (field[i + 240] - field[i - 240]) * 0.5
+            let light = (0.66 - 0.41 * dx - 0.72 * dy).clamp(0.0, 1.0)
+            let edge = (-0.28 * d.abs()).exp()
+            let gloss = (-sq((d + 1.55) / 0.90)).exp() * sq(light)
+            let normal = (-0.46 * dx - 0.89 * dy).clamp(0.0, 1.0)
+            let shine = (-sq((d + 1.85) / 0.66)).exp() * sq(sq(normal)) * normal
+            let core = 1.0 - edge
+            let v = 171.0 + 71.0 * core + 58.0 * light - 87.0 * edge +
+                14.0 * (0.109 * y.to_f32() + 0.041 * x.to_f32()).cos()
+            let rim = (-sq((d + 0.45) / 0.6)).exp() * (1.0 - light)
+            let red = alpha * (v + 100.0 * gloss + 92.0 * rim) + 16.0 * edge
+            let green = alpha * (3.0 + 14.0 * core + 40.0 * gloss + 104.0 * shine + 8.0 * rim)
+            let blue = alpha * (12.0 + 24.0 * core + 46.0 * gloss + 101.0 * shine + 12.0 * rim)
+            let rgb = (red.min(255.0).to_u32() / 8) * 2048 +
+                (green.min(255.0).to_u32() / 4) * 32 + blue.min(255.0).to_u32() / 8
+            pixel(mut pixels, i, rgb)
+        }
+    }
+}

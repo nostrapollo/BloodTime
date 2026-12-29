@@ -1,0 +1,5 @@
+Package {
+    name: "face",
+    deps: [Dep { name: "watch", source: .Path { path: "../firmware" }, allow_ffi: true }],
+    ffi: Ffi { symbols: ["bloodtime_render"] },
+}

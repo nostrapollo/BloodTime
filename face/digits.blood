@@ -1,0 +1,104 @@
+// The clock is drawn as a signed distance field. Each stroke is a chain of
+// round-ended line segments. Only visit pixels near the current segment.
+priv fn stroke(mut field: [f32], cx: u64, points: [(i32, i32)], radius: f32) {
+    for i in 1..points.len() {
+        let ax = cx.to_f32() + points[i - 1].0.to_f32()
+        let ay = 47.0 + points[i - 1].1.to_f32()
+        let bx = cx.to_f32() + points[i].0.to_f32()
+        let by = 47.0 + points[i].1.to_f32()
+        let vx = bx - ax
+        let vy = by - ay
+        let scale = 1.0 / (vx * vx + vy * vy).max(0.001)
+        let pad = radius + 4.0
+        let left = (ax.min(bx) - pad).max(1.0).to_u64()
+        let right = (ax.max(bx) + pad).min(238.0).to_u64()
+        let top = (ay.min(by) - pad).to_u64()
+        let bottom = (ay.max(by) + pad).to_u64()
+        for y in top..=bottom {
+            for x in left..=right {
+                let dx = x.to_f32() - ax
+                let dy = y.to_f32() - ay
+                let t = ((dx * vx + dy * vy) * scale).clamp(0.0, 1.0)
+                let d = (sq(dx - t * vx) + sq(dy - t * vy)).sqrt() - radius
+                let index = y * 240 + x
+                field[index] = field[index].min(d)
+            }
+        }
+    }
+}
+
+priv fn digit(mut field: [f32], x: u64, n: u32) {
+    match n {
+        0 => {
+            stroke(mut field, x, [(0,-24), (7,-23), (12,-18), (14,-10), (14,10), (12,18),
+                (7,23), (0,24), (-7,23), (-12,18), (-14,10), (-14,-10), (-12,-18), (-7,-23), (0,-24)], 5.6)
+            stroke(mut field, x, [(0,0), (0,0)], 4.8)
+        },
+        1 => {
+            stroke(mut field, x, [(-12,-15), (1,-24), (3,-24), (3,24)], 5.8)
+            stroke(mut field, x, [(-13,24), (14,24)], 5.6)
+        },
+        2 => stroke(mut field, x, [(-14,-13), (-11,-20), (-5,-24), (5,-24), (11,-21),
+            (14,-15), (13,-7), (9,0), (-14,22), (-14,24), (14,24)], 5.6),
+        3 => stroke(mut field, x, [(-13,-24), (13,-24), (-2,-4), (6,-4), (12,0), (14,7),
+            (13,16), (9,22), (3,24), (-6,24), (-12,21), (-14,16)], 5.6),
+        4 => {
+            stroke(mut field, x, [(-1,-24), (-16,9), (16,9)], 5.3)
+            stroke(mut field, x, [(8,-9), (8,24)], 5.8)
+        },
+        5 => stroke(mut field, x, [(13,-24), (-12,-24), (-13,-2), (-5,-6), (5,-6),
+            (12,-2), (14,6), (13,16), (9,22), (3,24), (-6,24), (-12,21), (-14,16)], 5.5),
+        6 => stroke(mut field, x, [(10,-24), (1,-24), (-6,-21), (-12,-13), (-14,-4),
+            (-14,11), (-11,19), (-5,24), (5,24), (12,20), (14,13), (14,6), (11,0),
+            (5,-4), (-4,-4), (-13,2)], 5.5),
+        7 => stroke(mut field, x, [(-14,-24), (14,-24), (-5,24)], 5.8),
+        8 => {
+            stroke(mut field, x, [(0,0), (-10,-6), (-13,-12), (-12,-19), (-7,-23),
+                (0,-24), (7,-23), (12,-19), (13,-12), (10,-6), (0,0)], 5.2)
+            stroke(mut field, x, [(0,0), (-10,5), (-14,12), (-12,19), (-6,23),
+                (0,24), (6,23), (12,19), (14,12), (10,5), (0,0)], 5.3)
+        },
+        _ => stroke(mut field, x, [(-10,24), (-1,24), (6,21), (12,13), (14,4),
+            (14,-11), (11,-19), (5,-24), (-5,-24), (-12,-20), (-14,-13), (-14,-6),
+            (-11,0), (-5,4), (4,4), (13,-2)], 5.5),
+    }
+}
+
+priv fn clock(mut field: [f32], hours: u32, minutes: u32, millis: u32) {
+    digit(mut field, 32, hours / 10)
+    digit(mut field, 79, hours % 10)
+    digit(mut field, 160, minutes / 10)
+    digit(mut field, 207, minutes % 10)
+    stroke(mut field, 120, [(0,-11), (0,-11)], 6.4)
+    stroke(mut field, 120, [(0,14), (0,14)], 6.4)
+
+    // Sample actual stroke bottoms before attaching liquid. A 7 only
+    // supports one drip, and the horizontal bar on a 4 also catches blood.
+    for i in 0..4 {
+        let centers: [u64; 4] = [32, 79, 160, 207]
+        let x = centers[i]
+        let left = contact(field, x - 13, x, x - 9)
+        let right = contact(field, x + 1, x + 14, x + 9)
+        if left.1 > 0 { drip(mut field, left.0, left.1, i * 2, millis) }
+        if right.1 > 0 && (left.1 == 0 || right.0 - left.0 > 11) {
+            drip(mut field, right.0, right.1, i * 2 + 1, millis)
+        }
+    }
+    drip(mut field, 120, 66, 8, millis)
+}
+
+priv fn contact(field: [f32], left: u64, right: u64, preferred: u64) -> (u64, u64) {
+    let best: (u64, u64) = (0, 0)
+    let score: f32 = 0.0
+    for x in left..=right {
+        for y in 56..78 {
+            if field[y * 240 + x] > -1.5 { continue }
+            let value = y.to_f32() - (x.to_f32() - preferred.to_f32()).abs() * 0.9
+            if value > score {
+                score = value
+                best = (x, y + 1)
+            }
+        }
+    }
+    best
+}

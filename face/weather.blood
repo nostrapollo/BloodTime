@@ -1,0 +1,40 @@
+// Icon IDs match the PineTime Simple Weather Service.
+priv fn condition(code: u32, night: bool) -> [u8; 7] {
+    match code {
+        0 => if night { [6,12,8,8,9,14,0] } else { [4,17,14,31,14,17,4] },
+        1 => [2,9,3,12,18,31,0],
+        2 | 3 => [0,0,12,18,17,31,0],
+        4 | 5 => [12,18,31,0,10,20,0],
+        6 => [12,18,31,4,14,4,8],
+        7 => [4,21,14,31,14,21,4],
+        8 => [0,15,0,30,0,15,0],
+        _ => glyph(63),
+    }
+}
+
+priv fn degrees(raw: i32, imperial: bool) -> i32 {
+    let c = std.num.clamp(raw, -32768, 32767)
+    let v = if imperial { c * 9 / 5 + 3200 } else { c }
+    if v < 0 { (v - 50) / 100 } else { (v + 50) / 100 }
+}
+
+priv fn weather(mut pixels: [u8], status: u32, raw: i32) {
+    let imperial = status & 8192 != 0
+    let number = "${degrees(raw, imperial)}"
+    let x = 120 - (number.len() + 4) * 6
+    let icon = condition(status / 65536 % 256, status & 16384 != 0)
+    symbol(mut pixels, x, 197, icon, 0xfaac, 2)
+    for i in 0..number.len() {
+        symbol(mut pixels, x + 24 + 12 * i, 197, glyph(number.byte(i)), 0xe69a, 2)
+    }
+    let unit = x + 24 + 12 * number.len()
+    symbol(mut pixels, unit, 197, [14,17,17,14,0,0,0], 0xe69a, 1)
+    symbol(mut pixels, unit + 9, 197, glyph(if imperial { 70 } else { 67 }), 0xe69a, 2)
+}
+
+test "weather rounds on either side of freezing" {
+    assert degrees(-150, false) == -2
+    assert degrees(149, false) == 1
+    assert degrees(0, true) == 32
+    assert degrees(-4000, true) == -40
+}

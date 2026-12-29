@@ -1,0 +1,96 @@
+priv fn two(n: u32) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+// Gregorian weekday, with January and February treated as the end of
+// the previous year. The host only supplies the local calendar date.
+priv fn calendar(date: u32) -> str {
+    let year = date / 10000
+    let m = date / 100 % 100
+    let day = date % 100
+    if year < 1 || year > 9999 || m < 1 || m > 12 || day < 1 || day > 31 { return "DATE UNSET" }
+    let month = "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"
+    let week = "SUNMONTUEWEDTHUFRISAT"
+    let offsets: [u32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let y = if m < 3 { year - 1 } else { year }
+    let index = (m - 1).to_u64()
+    let weekday = (y + y / 4 - y / 100 + y / 400 + offsets[index] + day) % 7
+    let w = weekday.to_u64() * 3
+    let b = index * 3
+    "${week[w..w + 3]} ${two(day)} ${month[b..b + 3]} $year"
+}
+
+priv fn agenda(title: [u8], now: u32, start: u32) -> str {
+    if start == 0 { return "" }
+    let minutes = watch.minutes_until(now, start)
+    let suffix = if minutes == 0 { " NOW" } else { " IN ${minutes}M" }
+    let room = 19 - suffix.len()
+    let text = ""
+    for i in 0..std.num.min(room, title.len()) {
+        let c = title[i]
+        if c == 0 { break }
+        if i + 1 == room && title.len() > room {
+            text.push(".")
+        } else if c >= 97 && c <= 122 {
+            std.text.push_byte(mut text, c - 32)
+        } else {
+            std.text.push_byte(mut text, if c >= 32 && c < 127 { c } else { 63 })
+        }
+    }
+    if text.is_empty() { text = "EVENT" }
+    text.push(suffix)
+    text
+}
+
+priv fn status_bar(mut pixels: [u8], flags: u32, millis: u32) {
+    let battery = std.num.min(flags % 256, 100)
+    let width = (battery * 240 / 100).to_u64()
+    let fill: u32 = if battery <= 20 { 0xfa00 } else { 0xb884 }
+    for y in 0..4 {
+        for x in 0..240 {
+            let color = if x < width { fill } else { 0x18c3 }
+            if flags & 256 != 0 && x < width && (x + 240 - (millis % 1500).to_u64() * 240 / 1500) % 240 < 14 {
+                color = 0xfacb
+            }
+            pixel(mut pixels, y * 240 + x, color)
+        }
+    }
+    if flags & 512 != 0 { symbol(mut pixels, 6, 163, [4,22,13,6,13,22,4], 0xe69a, 1) }
+    if flags & 1024 != 0 { symbol(mut pixels, 229, 163, [4,14,17,17,17,31,4], 0xe69a, 1) }
+    if flags & 2048 != 0 { symbol(mut pixels, 118, 10, [0,14,31,31,31,14,0], 0xfacb, 1) }
+}
+
+@export("bloodtime_render")
+pub fn render(mut pixels: [u8], title: [u8], local_seconds: u32, yyyymmdd: u32,
+              now: u32, start: u32, status: u32, millis: u32, celsius_x100: i32) -> u32 {
+    if pixels.len() != 115200 || local_seconds >= 86400 { return 0 }
+    for i in 0..pixels.len() { pixels[i] = 0 }
+    let hour = local_seconds / 3600
+    let twelve = status & 4096 != 0
+    let shown = if twelve { (hour + 11) % 12 + 1 } else { hour }
+    let field: Vec<f32> = Vec.filled(240 * 151, 24.0)
+    clock(mut field, shown, local_seconds / 60 % 60, millis)
+    shade(mut pixels, field)
+    if twelve {
+        symbol(mut pixels, 99, 9, glyph(if hour < 12 { 65 } else { 80 }), 0xff1c, 1)
+        symbol(mut pixels, 106, 9, glyph(77), 0xff1c, 1)
+    }
+    line(mut pixels, calendar(yyyymmdd), 160, 0xe69a)
+    if start != 0 {
+        line(mut pixels, agenda(title, now, start), 197, 0xfaac)
+    } else if status & 32768 != 0 {
+        weather(mut pixels, status, celsius_x100)
+    }
+    status_bar(mut pixels, status, millis)
+    1
+}
+
+test "civil dates and countdown boundaries" {
+    assert calendar(20261229) == "TUE 29 DEC 2026"
+    assert calendar(20240229) == "THU 29 FEB 2024"
+    assert calendar(20270101) == "FRI 01 JAN 2027"
+    assert agenda([65], 0, 61) == "A IN 2M"
+    assert agenda([65], 1, 61) == "A IN 1M"
+    assert agenda([65], 61, 61) == "A NOW"
+    assert agenda([65], 0, 0) == ""
+}
