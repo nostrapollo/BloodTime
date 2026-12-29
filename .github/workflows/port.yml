@@ -14,14 +14,14 @@ jobs:
       - name: Install Debian build tools
         run: |
           apt-get update -qq
-          apt-get install -y --no-install-recommends ca-certificates curl git make g++ binutils clang-16 lld-16 llvm-16-dev python3-venv
+          apt-get install -y --no-install-recommends ca-certificates curl git make g++ binutils clang-16 lld-16 llvm-16-dev python3-venv libsdl2-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Install pinned toolchain and run ARM tests
+      - name: Install pinned toolchain and test the face and ARM backend
         run: |
           ./compiler/get-blood
           export PATH="$PWD/.toolchain/blood/bin:/usr/lib/llvm-16/bin:$PATH"
           python3 -m venv .venv
           .venv/bin/pip install -r tests/requirements.txt
-          PATH="$PWD/.venv/bin:$PATH" make test
+          PATH="$PWD/.venv/bin:$PATH" make test test-sim

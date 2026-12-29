@@ -1,6 +1,12 @@
-/// Minutes remaining, rounded up. Both arguments are Unix seconds.
+namespace watch
+
 @export("meeting_minutes")
 pub fn meeting_minutes(now: u32, start: u32) -> u32 {
+    minutes_until(now, start)
+}
+
+/// Minutes remaining, rounded up. Both arguments are Unix seconds.
+pub fn minutes_until(now: u32, start: u32) -> u32 {
     if start <= now { return 0 }
     // Adding 59 before division could overflow at the top of the u32 range.
     let seconds = start - now
